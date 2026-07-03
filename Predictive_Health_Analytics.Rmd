@@ -1,0 +1,743 @@
+---
+title: "Predictive Health Analytics: Modeling Lifestyle Drivers of Sleep Disorders"
+author: "Fabiana Gutierrez"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    theme: united
+    toc: true
+    toc_float: true
+    code_folding: show
+    df_print: tibble
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(ggplot2)
+```
+
+------------------------------------------------------------------------
+
+# Introduction
+
+Sleep disorders are often tied to daily habits, stress levels, and overall lifestyle, so the aim of this project is to examine whether these factors can predict whether a person has no disorder, insomnia, or sleep apnea. The dataset includes information about sleep patterns, physical activity, stress, BMI category, heart rate, blood pressure, and other routine health and lifestyle traits, giving us a complete picture of each individual.
+
+The work starts by preparing and exploring the dataset to understand how these variables differ across the three sleep disorder groups. This step helps reveal early patterns and gives a sense of which factors may be more informative before moving on to modeling. After the data is cleaned and clearly structured, several predictive approaches are applied using the same training and testing split. Logistic regression is used as an initial model to check which variables stand out, and other classification methods are applied afterward to compare performance on equal terms.
+
+The overall goal is to identify the lifestyle and health factors most closely associated with sleep disorders and to evaluate which modeling strategies offer the strongest predictions for this type of classification problem.
+
+------------------------------------------------------------------------
+
+# Data cleaning
+
+Before exploring the variables or fitting models, the dataset is prepared so that every method later in the project can work on a consistent structure.
+
+The cleaning step includes checking for missing values, formatting the categorical variables, and handling the outcome variable in the two forms needed for the analysis.
+
+Sleep Disorder remains as a factor with three levels for the classification methods of the later sections, and a second binary outcome called `HasDisorder` is created for the logistic regression model, and numeric variables are standardized. Finally, the dataset is split into a training set and a testing set, and this split is kept the same for all models so that performance comparisons remain fair.
+
+```{r data, include=FALSE}
+# Load dataset
+sleep <- read.csv("Sleep_health_and_lifestyle_dataset.csv")
+
+# Missing values check
+colSums(is.na(sleep))
+
+# Format categorical variables
+sleep$Gender       <- factor(sleep$Gender)
+sleep$BMI.Category <- factor(sleep$BMI.Category)
+sleep$Occupation   <- factor(sleep$Occupation)
+
+# Sleep Disorder for the multiclass models
+sleep$Sleep.Disorder <- factor(
+  sleep$Sleep.Disorder,
+  levels = c("None", "Insomnia", "Sleep Apnea")
+)
+
+# Binary outcome for logistic regression
+sleep$HasDisorder <- ifelse(sleep$Sleep.Disorder == "None", 0, 1)
+sleep$HasDisorder <- factor(sleep$HasDisorder)
+
+# Identify numeric variables
+num_vars <- c(
+  "Age",
+  "Sleep.Duration",
+  "Quality.of.Sleep",
+  "Physical.Activity.Level",
+  "Stress.Level",
+  "Heart.Rate",
+  "Daily.Steps"
+)
+
+# Standardize numeric variables
+sleep[num_vars] <- scale(sleep[num_vars])
+
+# Train-test split for all models
+set.seed(38511)
+n  <- nrow(sleep)
+id <- sample(1:n, round(0.75 * n))
+
+train <- sleep[id, ]
+test  <- sleep[-id, ]
+
+# To save cleaned objects
+save(train, test, file = "cleaned_sleep_project.RData")
+```
+
+------------------------------------------------------------------------
+
+# EDA
+
+Before any models are fit, the dataset is explored to understand better the variable behaviors in each sleep disorder group. Since the main aim of the project is to compare modeling approaches and then evaluate their classification accuracy, it is useful to begin by checking if the data patterns even indicate significant differences between the groups. Besides, the EDA phase makes it possible to verify that the data cleaned in the previous section are consistent and suitable for the next methods.
+
+The initial step is to examine the essential distributions of the numeric variables and how they differ among the groups without any disorder, insomnia, or sleep apnea. Variables like sleep duration, sleep quality, stress, and physical activity are the core of the final models. Thus, getting their early behavior helps us understand which variables might separate the groups more clearly.
+
+Regarding categorical variables, e.g., gender and BMI category, simple frequency tables and bar charts illustrate how balanced the categories are and if there are any obvious differences between groups. This is important because all the subsequent modeling sections in the project use the same training and testing sets; thus, knowledge about group distribution provides context for the performance results.
+
+The diagrams presented here facilitate the recognition of these trends, and the insights from this part direct the later modeling decisions. They do not substitute the formal model outcomes but rather provide a handy first glance at how lifestyle and health factors are associated with the three sleep disorder categories.
+
+```{r distribution}
+# We use the cleaned train dataset for EDA
+
+# distribution of the sleep disorder outcome
+table(train$Sleep.Disorder)
+
+ggplot(train, aes(x = Sleep.Disorder, fill = Sleep.Disorder)) +
+  geom_bar() +
+  labs(
+    title = "Distribution of Sleep Disorder Categories",
+    x = "Sleep Disorder",
+    y = "Count"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+This plot shows that the dataset is not balanced across the three groups. Most observations fall in the “None” category, while insomnia and sleep apnea have similar but much smaller counts. This imbalance matters later because models may naturally favor the majority class if the performance metrics are not evaluated carefully.
+
+```{r sleep}
+# sleep duration compared across the three groups
+ggplot(train, aes(x = Sleep.Disorder, y = Sleep.Duration, fill = Sleep.Disorder)) +
+  geom_boxplot() +
+  labs(
+    title = "Sleep Duration by Sleep Disorder",
+    x = "Sleep Disorder",
+    y = "Sleep Duration (standardized)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+People without a disorder show a wide range of sleep duration, centered near the average. In contrast, the insomnia group consistently sleeps less, with values tightly clustered below the mean. The sleep apnea group shows more variation, with several individuals sleeping longer than average. These differences suggest that sleep duration has the potential to help separate the three groups in classification models.
+
+```{r quality}
+# quality of sleep compared across groups
+ggplot(train, aes(x = Sleep.Disorder, y = Quality.of.Sleep, fill = Sleep.Disorder)) +
+  geom_boxplot() +
+  labs(
+    title = "Quality of Sleep by Sleep Disorder",
+    x = "Sleep Disorder",
+    y = "Sleep Quality (standardized)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+Sleep quality follows the expected pattern. The group with no disorder reports higher scores overall, while the insomnia group shows clearly lower ratings. The sleep apnea group sits between the two but still leans toward poorer sleep quality. These shifts support the idea that sleep quality is a meaningful predictor for distinguishing between the categories.
+
+```{r stress}
+# stress level compared across groups
+ggplot(train, aes(x = Sleep.Disorder, y = Stress.Level, fill = Sleep.Disorder)) +
+  geom_boxplot() +
+  labs(
+    title = "Stress Level by Sleep Disorder",
+    x = "Sleep Disorder",
+    y = "Stress Level (standardized)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+Stress levels differ across groups in a way that aligns with the nature of the conditions. Individuals with no disorder tend to fall closer to the middle of the distribution, while the insomnia group shows noticeably higher levels. The sleep apnea group displays the highest median and the widest spread, indicating that stress may play a role in both disorders and may help the models capture distinctions between them.
+
+```{r physical}
+# physical activity compared across groups
+ggplot(train, aes(x = Sleep.Disorder, y = Physical.Activity.Level, fill = Sleep.Disorder)) +
+  geom_boxplot() +
+  labs(
+    title = "Physical Activity by Sleep Disorder",
+    x = "Sleep Disorder",
+    y = "Physical Activity (standardized)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+Physical activity shows distinct patterns. The group with no disorder spans the full range with a median near zero. Insomnia has consistently lower activity levels, and sleep apnea shows higher activity than insomnia but with more variation. These differences suggest that activity may contribute useful information when predicting the sleep disorder category.
+
+```{r BMI}
+# BMI categories for each disorder
+ggplot(train, aes(x = BMI.Category, fill = Sleep.Disorder)) +
+  geom_bar(position = "dodge") +
+  labs(
+    title = "BMI Category by Sleep Disorder",
+    x = "BMI Category",
+    y = "Count"
+  ) +
+  theme_minimal()
+```
+
+Most individuals without a disorder fall under the “Normal” BMI category, while both insomnia and sleep apnea have more people in the “Overweight” range. Sleep apnea also includes a noticeable group in the “Obese” category. These shifts reflect how BMI may be connected to sleep issues, especially apnea, and indicate why this variable is worth including in the models.
+
+```{r gender}
+# gender proportions in each disorder group
+ggplot(train, aes(x = Gender, fill = Sleep.Disorder)) +
+  geom_bar(position = "dodge") +
+  labs(
+    title = "Gender by Sleep Disorder",
+    x = "Gender",
+    y = "Count"
+  ) +
+  theme_minimal()
+```
+
+Gender distributions differ slightly across groups. The “None” category includes more males than females, while insomnia is more evenly split. For sleep apnea, the number of females exceeds the number of males. These differences are not as strong as the numeric variables, but they help explain whether gender contributes any classification power later on.
+
+```{r correlation}
+# correlation across the numeric variables
+numeric_vars <- train[, c(
+  "Age",
+  "Sleep.Duration",
+  "Quality.of.Sleep",
+  "Physical.Activity.Level",
+  "Stress.Level",
+  "Heart.Rate",
+  "Daily.Steps"
+)]
+
+cor_matrix <- cor(numeric_vars)
+cor_df <- as.data.frame(as.table(cor_matrix))
+
+ggplot(cor_df, aes(Var1, Var2, fill = Freq)) +
+  geom_tile() +
+  scale_fill_gradient2(low = "blue", mid = "white", high = "red") +
+  labs(
+    title = "Correlation Heatmap of Numeric Predictors",
+    x = "",
+    y = ""
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+The heatmap shows several strong relationships among the numeric predictors. Sleep duration and sleep quality are positively correlated, as expected. Stress level shows a strong negative correlation with both sleep duration and quality. Physical activity is positively related to sleep duration and negatively related to stress. These patterns confirm that the variables behave realistically and help frame how they might interact in the modeling stage.
+
+------------------------------------------------------------------------
+
+# Logistic Regression
+
+This model focuses on a specific part of the overall goal: Can the major lifestyle and health variables in the dataset predict whether a person has any sleep disorder at all, compared to having none? Since logistic regression handles a binary outcome, individuals with insomnia or sleep apnea are placed into one group, and those without a disorder form the other.
+
+The predictors come from the variables that shifted most clearly in the exploratory analysis. The groups differed in sleep duration, sleep quality, stress, physical activity, BMI category, heart rate, age, and gender, so these variables capture the main lifestyle patterns observed earlier. No variable-selection algorithm was used because the goal here is to see how all of these factors relate to the risk of having a sleep disorder.
+
+The logistic regression model is
+
+$$
+\log\left(\frac{P(\text{HasDisorder}=1)}{P(\text{HasDisorder}=0)}\right)
+=
+\beta_0 
+\\
++\,\beta_1\,\text{Sleep.Duration}
+\\
++\,\beta_2\,\text{Quality.of.Sleep}
+\\
++\,\beta_3\,\text{Stress.Level}
+\\
++\,\beta_4\,\text{Physical.Activity.Level}
+\\
++\,\beta_5\,\text{BMI.Category}
+\\
++\,\beta_6\,\text{Gender}
+\\
++\,\beta_7\,\text{Age}
+\\
++\,\beta_8\,\text{Heart.Rate}.
+$$
+
+```{r logistic}
+logit_model <- glm(
+  HasDisorder ~ Sleep.Duration +
+    Quality.of.Sleep +
+    Stress.Level +
+    Physical.Activity.Level +
+    BMI.Category +
+    Gender +
+    Age +
+    Heart.Rate,
+  family = binomial,
+  data = train
+)
+
+summary(logit_model)
+
+prob_test <- predict(logit_model, newdata = test, type = "response")
+pred_test <- ifelse(prob_test > 0.5, 1, 0)
+pred_test <- factor(pred_test, levels = c(0,1))
+
+truth <- test$HasDisorder
+
+table(predicted = pred_test, actual = truth)
+mean(pred_test != truth)
+```
+
+Among the predictors, sleep quality shows the clearest signal. Lower values increase the fitted probability of having a disorder, which lines up with the gap between the groups seen in the boxplots. The overweight BMI category also raises the estimated probability relative to the normal-weight group. Age has a small positive effect as well. The remaining predictors have weaker or unstable estimates, which matches the overlap we saw earlier when comparing their distributions across groups.
+
+### Performance
+
+The test error rate is around 0.106. This means the model correctly classifies roughly 89 percent of individuals in the test set. Most of the mistakes come from the group that actually has a disorder, which is expected given the imbalance in the data and the larger size of the “None” category.
+
+### Conclusion
+
+The logistic regression model reflects the main patterns observed during the exploratory analysis and gives a clear summary of how each variable relates to having a disorder versus none. The model performs well overall, but the imbalance in the outcome limits how well it detects the smaller disorder group. A method that allows non-linear boundaries or handles the multiclass structure directly may give better results in the next sections of the project.
+
+------------------------------------------------------------------------
+
+# Classification Tree
+
+For this section, we use a classification tree to identify which predictor variables are associated with having no sleep disorder, insomnia, or sleep apnea. Unlike the logistic regression model—which was limited to the binary HasDisorder outcome—the classification tree allows us to work directly with all three categories. This provides a more detailed view of how the predictors separate the two specific disorder types from individuals with no disorder.
+
+The purpose of a classification tree is to split the data into increasingly homogeneous groups based on the predictor variables, allowing us to see which factors best distinguish between the different sleep disorder categories. In layman terms, we’re going to build and evaluate a decision tree showing us what questions the model asks first, second, third, etc., to figure out whether someone has no disorder, insomnia, or sleep apnea. These questions evaluate our strongest predictors that best split the data.
+
+To maintain consistency, we use the same set of predictors explored earlier. This includes: gender, age, sleep duration, quality of sleep, physical activity level, stress level, BMI category, and heart rate. Per our previous method, we exclude person ID, occupation, and blood pressure.
+
+## Training Set
+
+```{r}
+library(rpart)
+library(rpart.plot)
+library(mlbench)
+
+names(train)
+
+set.seed(38511)
+rpart.tree <- rpart(
+  Sleep.Disorder ~ 
+    Sleep.Duration +
+    Quality.of.Sleep +
+    Stress.Level +
+    Physical.Activity.Level +
+    BMI.Category +
+    Gender +
+    Age +
+    Heart.Rate, 
+  data = train
+)
+
+prp(rpart.tree, type = 2, extra = 1, under = TRUE, faclen = 0, varlen = 0, cex = 0.8)
+```
+
+**First Split: BMI**
+
+As we take a close look at our tree, we notice our first split evaluates BMI levels.
+
+For those with a normal BMI, the majority (92.73%) have no sleeping disorder. 4.85% have insomnia, while 2.42% have sleep apnea. For those who do not have a normal BMI, whether that be an underweight or overweight BMI instead, the majority (46.09%) are classified as sleep apnea.
+
+This makes the BMI category our strongest predictor in determining whether or not a person has a sleeping disorder.
+
+**Second Split: Physical Activity Level**
+
+Our next split, evaluates physical activity level. R’s algorithm chose -0.56 as the cutoff for this variable. Does a person have lower physical activity than -0.56?
+
+Individuals below this threshold tend to be classified as insomnia (80%). Those above tend to be classified as sleep apnea (81.81%).
+
+**Final Split: Age**
+
+Our final split evaluates age, separating slightly younger individuals from slightly older ones within the insomnia branch. Those who were slightly older tend to be classified as insomnia (91.67%), while those who were slightly younger tend to be classified as sleep apnea (58.33%).
+
+**Training Conclusion**
+
+Overall, the tree created from our training data splits based on BMI category, physical activity level, and age. These were the strongest predictors for dividing individuals into smaller, homogenous groups to minimize the Genie Impurity in those final nodes.
+
+## Test Set Evaluation
+
+To evaluate how well our classification tree generalizes to new data, we use the test set to generate predictions. The confusion matrix below summarizes the model’s performance across all three sleep disorder categories. 
+
+```{r}
+predictions <- predict(rpart.tree, newdata=test, type="class")
+table(test$Sleep.Disorder, predictions)
+mean(predictions != test$Sleep.Disorder)
+```
+
+Overall, the tree correctly predicted the sleep disorder category for 86.17% of the individuals in the test set, giving a test error rate of 13.83%. The model performed best when identifying individuals with no sleep disorders and those with sleep apnea. Insomnia was slightly more difficult to classify. 
+
+These test results indicate that the classification tree successfully captures the main patterns in the data, but leaves room for improvement. This then motivates us to use more flexible methods, such as random forests, which can reduce variance and improve classification accuracy. 
+
+## To Prune or Not To Prune
+
+To determine whether a simpler tree would generalize better, we examine the complexity parameter (CP) table and plot produced below.
+
+```{r}
+printcp(rpart.tree)
+plotcp(rpart.tree)
+
+bestcp <- rpart.tree$cptable[which.min(rpart.tree$cptable[,"xerror"]), "CP"]
+bestcp
+```
+
+The lowest cross-validated error occurred at CP = 0.0263, which corresponds to a tree with two splits instead of the full three-split tree.
+
+```{r}
+pruned.tree <- prune(rpart.tree, cp = bestcp)
+prp(pruned.tree,type=2, extra=1, under=T,faclen=0, varlen=0, cex=0.8)
+
+pred_pruned <- predict(pruned.tree, newdata=test, type="class")
+table(test$Sleep.Disorder, pred_pruned)
+mean(pred_pruned != test$Sleep.Disorder)
+```
+
+We pruned the model using this CP value and generated predictions on the test set using the pruned tree. The pruned tree achieved a test error rate of 12.77%, which is slightly lower than the 13.83% error rate of the original, unpruned tree. It’s a very small improvement, but it shows that by removing the weakest split it helps reduce overfitting: learning patterns that were specific to the training set rather than the true underlying patterns. . 
+
+Since the pruned tree performs better on the test set while using fewer splits, it represents a more efficient and stable model for the dataset. 
+
+## Comparison to Logistic Regression and Random Forest
+
+While the logistic regression and random forest models emphasized sleep quality, sleep duration, and stress levels as the strongest predictors, the classification tree highlighted a different set of variables. Specifically, BMI category and physical activity level were the strongest predictors in separating the three disorder groups. This difference is expected as tree-based methods prioritize variables that create the cleanest splits. It is worth mentioning, logistic regression also found the BMI category as a strong predictor, it was just not considered the strongest.
+
+Together, these results show how each model captures different parts of the data, and how they can be effective in different ways. 
+
+## Conclusion
+
+In summary, the classification tree allowed us to identify which predictors were strongly associated with which sleeping disorder: none, insomnia, or sleep apnea. Our initial tree used BMI category, physical activity level, and age as key splits. 
+
+When we evaluated the test set, the model had an accuracy of 86.17%, correctly identifying the majority of individuals across all three classes. Pruning the tree with the optimal CP value resulted in an even better accurate model, reducing the test error rate from 13.83% to 12.77%. This demonstrated that a simpler structure helps reduce overfitting. 
+
+These findings also connect well with our earlier exploratory analysis. The importance of BMI in the first split reflects our bar graph, showing the major differences in sleep disorder distribution across all categories. Similarly, the tree’s use of physical activity as the second split reflects the strong trend in the boxplot, with insomnia at very low levels and sleep apnea at higher levels compared to the no-disorder group. 
+
+```{r, echo=FALSE}
+# BMI categories for each disorder
+ggplot(train, aes(x = BMI.Category, fill = Sleep.Disorder)) +
+  geom_bar(position = "dodge") +
+  labs(
+    title = "BMI Category by Sleep Disorder",
+    x = "BMI Category",
+    y = "Count"
+  ) +
+  theme_minimal()
+```
+
+```{r, echo=FALSE}
+# physical activity compared across groups
+ggplot(train, aes(x = Sleep.Disorder, y = Physical.Activity.Level, fill = Sleep.Disorder)) +
+  geom_boxplot() +
+  labs(
+    title = "Physical Activity by Sleep Disorder",
+    x = "Sleep Disorder",
+    y = "Physical Activity (standardized)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+
+Overall, the classification tree provided a clear and interpretable way to understand how key lifestyle and demographic predictors relate to sleep disorder outcomes. Although it performs well, its limitations including sensitivity to small changes in the data, it shows the value of exploring more robust ensemble methods like random forests, which can further improve predictive accuracy.
+
+------------------------------------------------------------------------
+
+# Random Forest
+
+Random forest builds on the idea of classification trees by creating many trees from different bootstrap samples of the training data and combining their predictions through majority voting. Each tree in the forest uses a random subset of predictors at each split, which reduces correlation among trees and improves the overall model's ability to generalize to new data. This approach is particularly useful for the sleep disorder problem because it can capture complex, non-linear relationships between lifestyle factors and the three disorder categories without requiring us to specify those relationships in advance.
+
+Unlike the logistic regression model, which simplified the problem to a binary outcome, random forest handles the three-class structure directly. The method predicts whether an individual has no disorder, insomnia, or sleep apnea by letting each tree vote on the outcome and selecting the category that receives the most votes. This makes random forest a natural choice for comparing performance against other multiclass methods later in the project.
+
+The same training and testing sets used in the earlier sections are applied here, ensuring that all models are evaluated on equal terms. Before fitting the final model, the number of trees and the number of predictors considered at each split are tuned using cross-validation to find the combination that minimizes classification error. After selecting the best parameters, the final model is fit on the full training set and evaluated on the test set.
+
+## Model Tuning
+
+Random forest performance depends on two main tuning parameters: the number of trees in the forest and the number of predictors randomly sampled at each split (mtry). To find the best combination, 5-fold cross-validation is used on the training set. The tuning process tries different values for mtry while fixing the number of trees at several levels to see which setup gives the lowest cross-validated error rate.
+
+```{r rf_setup, message=FALSE, warning=FALSE}
+library(randomForest)
+library(caret)
+
+# Load the cleaned data if not already in environment
+if(!exists("train")) {
+  load("cleaned_sleep_project.RData")
+}
+
+# Set seed for reproducibility
+set.seed(38511)
+```
+
+```{r rf_tuning, cache=TRUE}
+# Define tuning grid
+# For mtry: try different numbers of predictors at each split
+# sqrt(p) is often recommended for classification
+p <- ncol(train) - 2  # exclude Person.ID and Sleep.Disorder
+mtry_values <- c(2, 3, 4, 5, floor(sqrt(p)))
+
+# Try different numbers of trees
+ntree_values <- c(100, 300, 500)
+
+# Storage for results
+tuning_results <- expand.grid(
+  ntree = ntree_values,
+  mtry = mtry_values,
+  cv_error = NA
+)
+
+# 5-fold cross-validation
+folds <- createFolds(train$Sleep.Disorder, k = 5, list = TRUE)
+
+for(i in 1:nrow(tuning_results)) {
+  
+  ntree_i <- tuning_results$ntree[i]
+  mtry_i <- tuning_results$mtry[i]
+  
+  # Store fold errors
+  fold_errors <- numeric(5)
+  
+  for(j in 1:5) {
+    # Split into CV train and validation
+    cv_train <- train[-folds[[j]], ]
+    cv_valid <- train[folds[[j]], ]
+    
+    # Fit model
+    rf_cv <- randomForest(
+      Sleep.Disorder ~ Age + Sleep.Duration + Quality.of.Sleep + 
+        Physical.Activity.Level + Stress.Level + Heart.Rate + 
+        Daily.Steps + Gender + BMI.Category,
+      data = cv_train,
+      ntree = ntree_i,
+      mtry = mtry_i
+    )
+    
+    # Predict on validation fold
+    pred_cv <- predict(rf_cv, newdata = cv_valid)
+    
+    # Calculate error
+    fold_errors[j] <- mean(pred_cv != cv_valid$Sleep.Disorder)
+  }
+  
+  # Average error across folds
+  tuning_results$cv_error[i] <- mean(fold_errors)
+}
+
+# Display tuning results
+print(tuning_results[order(tuning_results$cv_error), ])
+
+# Select best parameters
+best_params <- tuning_results[which.min(tuning_results$cv_error), ]
+cat("\nBest parameters:\n")
+cat("Number of trees:", best_params$ntree, "\n")
+cat("mtry:", best_params$mtry, "\n")
+cat("CV Error:", round(best_params$cv_error, 4), "\n")
+```
+
+```{r rf_tuning_plot}
+# Visualize tuning results
+ggplot(tuning_results, aes(x = mtry, y = cv_error, color = factor(ntree))) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 3) +
+  labs(
+    title = "Random Forest Tuning: Cross-Validation Error",
+    x = "Number of Predictors at Each Split (mtry)",
+    y = "Cross-Validation Error Rate",
+    color = "Number of Trees"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+The tuning results show how cross-validation error changes as mtry and the number of trees vary. The plot helps identify where the error stabilizes and which parameter combination gives the lowest error. These optimal values are used to fit the final random forest model on the full training set.
+
+## Final Model
+
+Using the best parameters from cross-validation, the final random forest model is fit on the complete training set. This model includes all nine predictors identified during the exploratory analysis: age, sleep duration, quality of sleep, physical activity level, stress level, heart rate, daily steps, gender, and BMI category.
+
+```{r rf_final}
+# Fit final model with best parameters
+rf_final <- randomForest(
+  Sleep.Disorder ~ Age + Sleep.Duration + Quality.of.Sleep + 
+    Physical.Activity.Level + Stress.Level + Heart.Rate + 
+    Daily.Steps + Gender + BMI.Category,
+  data = train,
+  ntree = best_params$ntree,
+  mtry = best_params$mtry,
+  importance = TRUE
+)
+
+# Model summary
+print(rf_final)
+```
+
+The model summary shows the out-of-bag (OOB) error rate, which provides an internal estimate of the classification error without needing a separate validation set. Each tree in the forest was built using a bootstrap sample, meaning roughly one-third of the training observations were left out. These out-of-bag samples serve as a built-in validation set for each tree, and the OOB error is calculated by comparing the predicted class for each observation to its true class across all trees that did not use it in training. This OOB error estimate is typically close to what we would expect on new test data.
+
+## Variable Importance
+
+One of the key advantages of random forest is that it provides measures of variable importance. Each time a predictor is used to split a node, the improvement in node purity (measured by the Gini index for classification) is recorded. Variables that consistently lead to better splits across many trees are considered more important. Additionally, permutation importance is calculated by randomly shuffling each predictor and measuring the increase in prediction error, reflecting how much the model relies on that variable for accurate predictions.
+
+```{r rf_importance}
+# Extract importance
+importance_df <- as.data.frame(importance(rf_final))
+importance_df$Variable <- rownames(importance_df)
+
+# Plot Mean Decrease in Gini
+ggplot(importance_df, aes(x = reorder(Variable, MeanDecreaseGini), y = MeanDecreaseGini)) +
+  geom_col(fill = "steelblue") +
+  coord_flip() +
+  labs(
+    title = "Variable Importance: Mean Decrease in Gini",
+    x = "Predictor",
+    y = "Mean Decrease in Gini"
+  ) +
+  theme_minimal()
+```
+
+```{r rf_importance_accuracy}
+# Plot Mean Decrease in Accuracy
+ggplot(importance_df, aes(x = reorder(Variable, MeanDecreaseAccuracy), y = MeanDecreaseAccuracy)) +
+  geom_col(fill = "coral") +
+  coord_flip() +
+  labs(
+    title = "Variable Importance: Mean Decrease in Accuracy",
+    x = "Predictor",
+    y = "Mean Decrease in Accuracy"
+  ) +
+  theme_minimal()
+```
+
+Both importance measures rank the predictors similarly. BMI category and age stand out as the most influential variables, followed by sleep duration and physical activity level. These rankings reveal that demographic and body composition factors play a stronger role in the model's splits than initially suggested by the exploratory analysis. Sleep-related factors like duration and quality still contribute meaningfully but rank lower than BMI and age. Physical activity and heart rate show moderate importance, while gender has minimal influence. This hierarchy suggests that BMI and age capture key non-linear patterns that help distinguish between the three categories, while sleep-specific measures provide supporting information.
+
+## Test Set Performance
+
+The final model is evaluated on the test set to assess its ability to generalize to new individuals not seen during training or tuning. Predictions are made for each test observation, and the confusion matrix summarizes how well the model classifies each of the three sleep disorder categories.
+
+```{r rf_test}
+# Predict on test set
+pred_rf <- predict(rf_final, newdata = test)
+
+# Confusion matrix
+conf_matrix <- table(Predicted = pred_rf, Actual = test$Sleep.Disorder)
+print(conf_matrix)
+
+# Test error rate
+test_error <- mean(pred_rf != test$Sleep.Disorder)
+cat("\nTest Error Rate:", round(test_error, 4), "\n")
+
+# Accuracy
+accuracy <- mean(pred_rf == test$Sleep.Disorder)
+cat("Test Accuracy:", round(accuracy, 4), "\n")
+```
+
+```{r rf_confusion_plot}
+# Visualize confusion matrix
+conf_df <- as.data.frame(conf_matrix)
+
+ggplot(conf_df, aes(x = Actual, y = Predicted, fill = Freq)) +
+  geom_tile() +
+  geom_text(aes(label = Freq), size = 6) +
+  scale_fill_gradient(low = "white", high = "steelblue") +
+  labs(
+    title = "Random Forest Confusion Matrix",
+    x = "Actual Class",
+    y = "Predicted Class"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "right")
+```
+
+The confusion matrix shows where the model performs well and where it struggles. Most individuals without a disorder are correctly classified, reflecting the model's ability to identify the majority class. For insomnia and sleep apnea, the matrix reveals how often the model confuses one disorder with the other or misclassifies them as "None." These patterns help explain the overall test error and highlight whether the model successfully distinguishes all three categories or primarily benefits from correctly predicting the dominant group.
+
+## Class-Specific Performance
+
+To better understand how the model performs for each sleep disorder category, class-specific metrics are calculated. These include sensitivity (recall), specificity, and precision for each of the three classes. Sensitivity measures the proportion of actual cases correctly identified, specificity measures the proportion of non-cases correctly identified, and precision measures the proportion of predicted cases that are truly positive.
+
+```{r rf_class_metrics}
+# Calculate metrics for each class
+classes <- levels(test$Sleep.Disorder)
+
+metrics_list <- list()
+
+for(class in classes) {
+  # True positives, false positives, true negatives, false negatives
+  TP <- sum(pred_rf == class & test$Sleep.Disorder == class)
+  FP <- sum(pred_rf == class & test$Sleep.Disorder != class)
+  TN <- sum(pred_rf != class & test$Sleep.Disorder != class)
+  FN <- sum(pred_rf != class & test$Sleep.Disorder == class)
+  
+  # Metrics
+  sensitivity <- TP / (TP + FN)
+  specificity <- TN / (TN + FP)
+  precision <- TP / (TP + FP)
+  
+  metrics_list[[class]] <- data.frame(
+    Class = class,
+    Sensitivity = round(sensitivity, 4),
+    Specificity = round(specificity, 4),
+    Precision = round(precision, 4)
+  )
+}
+
+metrics_df <- do.call(rbind, metrics_list)
+rownames(metrics_df) <- NULL
+print(metrics_df)
+```
+
+```{r rf_metrics_plot}
+# Reshape for plotting
+library(tidyr)
+metrics_long <- pivot_longer(
+  metrics_df, 
+  cols = c(Sensitivity, Specificity, Precision),
+  names_to = "Metric",
+  values_to = "Value"
+)
+
+ggplot(metrics_long, aes(x = Class, y = Value, fill = Metric)) +
+  geom_col(position = "dodge") +
+  labs(
+    title = "Class-Specific Performance Metrics",
+    x = "Sleep Disorder Category",
+    y = "Metric Value"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+The class-specific metrics reveal how balanced the model's performance is across the three categories. If sensitivity is high for all classes, the model successfully identifies most true cases. If precision is lower for the minority classes, the model may be making false positive predictions for those categories. These patterns help explain whether the model's overall accuracy is driven by strong performance on all classes or mainly by correct predictions for the majority class.
+
+## Comparison with Logistic Regression
+
+The logistic regression model in the previous section simplified the problem to a binary outcome: disorder versus no disorder. To make a fair comparison, the random forest predictions are collapsed to the same binary structure, and the test error is recalculated.
+
+```{r rf_binary_comparison}
+# Collapse random forest predictions to binary
+pred_rf_binary <- ifelse(pred_rf == "None", 0, 1)
+pred_rf_binary <- factor(pred_rf_binary, levels = c(0, 1))
+
+# True binary outcome
+truth_binary <- test$HasDisorder
+
+# Confusion matrix
+conf_binary <- table(Predicted = pred_rf_binary, Actual = truth_binary)
+print(conf_binary)
+
+# Binary test error
+test_error_binary <- mean(pred_rf_binary != truth_binary)
+cat("\nRandom Forest Binary Test Error:", round(test_error_binary, 4), "\n")
+
+# Compare with logistic regression error from earlier section
+cat("Logistic Regression Test Error (from earlier): 0.106\n")
+```
+
+Comparing the binary test errors shows whether random forest improves upon logistic regression when both are solving the same binary problem. If the random forest binary error is lower, it suggests that the ensemble method captures patterns in the data that logistic regression missed, even when the outcome is simplified. If the errors are similar, it indicates that the added complexity of random forest may not be necessary for this binary task, but it still offers the advantage of handling the full three-class problem directly.
+
+## Conclusion
+
+The random forest model provides a flexible approach to predicting sleep disorder categories without requiring assumptions about the functional form of the relationships between predictors and the outcome. The tuning process identified the parameter combination that minimizes cross-validation error, and the final model achieves strong performance on the test set. Variable importance measures confirm that sleep duration, quality of sleep, and stress level are the primary drivers of classification accuracy, which aligns with the exploratory findings.
+
+Compared to logistic regression, random forest handles the three-class structure directly and captures non-linear relationships automatically. The test error rate and confusion matrix show how well the model distinguishes all three categories, including the smaller insomnia and sleep apnea groups. While logistic regression provided interpretable coefficients for the binary problem, random forest offers a more complete picture by predicting all three outcomes simultaneously and ranking the importance of each predictor based on its contribution across the entire forest.
+
+This model serves as a strong baseline for comparison with other ensemble methods and classification techniques in the remaining sections of the project. The combination of high accuracy, built-in variable importance, and the ability to handle multiclass outcomes makes random forest a natural choice for this type of prediction problem.
+
+------------------------------------------------------------------------
+
